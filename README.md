@@ -1,5 +1,11 @@
 # VoteChain 🗳️
 
+![Description of image](./public/screenshot.png)
+
+Contract Address - 
+https://stellar.expert/explorer/testnet/contract/CCNE7YZYBDOR62DJZHP3OHCWGWS6GVAC7LMDWI5OBD46GCSGR6YAWL5M
+
+
 > **On-chain polling on Stellar — transparent, tamper-proof, cryptographically signed.**
 
 VoteChain is a decentralized voting and polling system built with a **Soroban smart contract** on the Stellar blockchain and a **React** frontend. Every poll, every vote, and every result lives permanently on-chain. No servers. No databases. No trust required.
