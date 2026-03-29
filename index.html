@@ -1,13 +1,1033 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>demo1</title>
-  </head>
-  <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>VoteChain — On-Chain Polling on Stellar</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700;900&family=DM+Mono:wght@400;500&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+<style>
+/* ── Variables ─────────────────────────────── */
+:root {
+  --ink:    #0a0e1a;
+  --navy:   #0d1b3e;
+  --deep:   #111827;
+  --amber:  #f59e0b;
+  --amber2: #fbbf24;
+  --teal:   #14b8a6;
+  --red:    #ef4444;
+  --slate:  #94a3b8;
+  --mist:   #1e2d4a;
+  --border: rgba(245,158,11,0.18);
+  --white:  #f8fafc;
+  --glass:  rgba(13,27,62,0.7);
+  --shadow: 0 8px 32px rgba(0,0,0,0.4);
+  --radius: 14px;
+}
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+html { scroll-behavior: smooth; }
+
+body {
+  background: var(--ink);
+  color: var(--white);
+  font-family: 'DM Sans', sans-serif;
+  font-size: 16px;
+  line-height: 1.65;
+  overflow-x: hidden;
+}
+
+/* ── Noise overlay ─────────────────────────── */
+body::before {
+  content: '';
+  position: fixed; inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.03'/%3E%3C/svg%3E");
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.4;
+}
+
+/* ── Nav ───────────────────────────────────── */
+nav {
+  position: fixed; top: 0; left: 0; right: 0;
+  z-index: 1000;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 1.1rem 3rem;
+  background: rgba(10,14,26,0.85);
+  backdrop-filter: blur(16px);
+  border-bottom: 1px solid var(--border);
+  transition: background 0.3s;
+}
+
+.nav-logo {
+  display: flex; align-items: center; gap: 0.6rem;
+  font-family: 'Playfair Display', serif;
+  font-size: 1.35rem;
+  font-weight: 900;
+  letter-spacing: -0.01em;
+  color: var(--white);
+  text-decoration: none;
+}
+
+.nav-logo .dot { color: var(--amber); }
+
+.wallet-pill {
+  display: flex; align-items: center; gap: 0.75rem;
+  background: var(--mist);
+  border: 1px solid var(--border);
+  border-radius: 50px;
+  padding: 0.35rem 0.75rem 0.35rem 0.5rem;
+  font-size: 0.78rem;
+  font-family: 'DM Mono', monospace;
+}
+
+.w-dot {
+  width: 8px; height: 8px; border-radius: 50%;
+  background: #ef4444;
+  transition: background 0.3s;
+  box-shadow: 0 0 0 2px rgba(239,68,68,0.25);
+}
+.w-dot.on { background: #34d399; box-shadow: 0 0 0 2px rgba(52,211,153,0.25); }
+
+#walletLabel { color: var(--slate); max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.btn-connect {
+  background: var(--amber);
+  color: var(--ink);
+  border: none; border-radius: 8px;
+  padding: 0.45rem 1.1rem;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.82rem; font-weight: 600;
+  cursor: pointer;
+  transition: background 0.2s, transform 0.15s;
+}
+.btn-connect:hover { background: var(--amber2); transform: translateY(-1px); }
+
+/* ── Hero ──────────────────────────────────── */
+.hero {
+  position: relative;
+  min-height: 100vh;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center;
+  padding: 6rem 2rem 4rem;
+  overflow: hidden;
+}
+
+/* Grid pattern */
+.hero::after {
+  content: '';
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(245,158,11,0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(245,158,11,0.04) 1px, transparent 1px);
+  background-size: 48px 48px;
+  pointer-events: none;
+}
+
+/* Glow orbs */
+.orb {
+  position: absolute; border-radius: 50%; pointer-events: none;
+  filter: blur(80px);
+  animation: drift 8s ease-in-out infinite;
+}
+.orb-1 { width: 500px; height: 500px; background: rgba(245,158,11,0.08); top: -100px; left: -80px; animation-delay: 0s; }
+.orb-2 { width: 400px; height: 400px; background: rgba(20,184,166,0.07); bottom: 0; right: -60px; animation-delay: -4s; }
+.orb-3 { width: 300px; height: 300px; background: rgba(99,102,241,0.06); top: 40%; left: 60%; animation-delay: -2s; }
+
+@keyframes drift {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(24px, 20px); }
+}
+
+.hero-tag {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  background: rgba(245,158,11,0.1);
+  border: 1px solid rgba(245,158,11,0.3);
+  border-radius: 50px;
+  padding: 0.4rem 1rem;
+  font-size: 0.78rem; font-weight: 600; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--amber);
+  margin-bottom: 2rem;
+  position: relative; z-index: 1;
+  animation: fadeUp 0.6s ease both;
+}
+
+.hero-tag .blink { animation: blink 1.4s step-end infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+
+h1.hero-title {
+  font-family: 'Playfair Display', serif;
+  font-size: clamp(2.8rem, 7vw, 5.5rem);
+  font-weight: 900;
+  line-height: 1.05;
+  letter-spacing: -0.03em;
+  color: var(--white);
+  max-width: 860px;
+  position: relative; z-index: 1;
+  animation: fadeUp 0.7s ease 0.1s both;
+}
+
+h1.hero-title .accent { color: var(--amber); }
+h1.hero-title .line2 { display: block; color: var(--slate); font-size: 90%; }
+
+.hero-sub {
+  max-width: 560px;
+  color: var(--slate);
+  font-size: 1.1rem;
+  font-weight: 300;
+  margin: 1.5rem auto 0;
+  position: relative; z-index: 1;
+  animation: fadeUp 0.7s ease 0.2s both;
+}
+
+.hero-cta {
+  display: flex; gap: 1rem; margin-top: 2.5rem;
+  position: relative; z-index: 1;
+  animation: fadeUp 0.7s ease 0.3s both;
+  flex-wrap: wrap; justify-content: center;
+}
+
+.btn-cta-primary {
+  background: var(--amber);
+  color: var(--ink);
+  border: none; border-radius: 10px;
+  padding: 0.85rem 2rem;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.95rem; font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+  text-decoration: none;
+  display: inline-block;
+}
+.btn-cta-primary:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(245,158,11,0.4); }
+
+.btn-cta-secondary {
+  background: transparent;
+  color: var(--white);
+  border: 1px solid rgba(248,250,252,0.2);
+  border-radius: 10px;
+  padding: 0.85rem 2rem;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.95rem; font-weight: 500;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+  text-decoration: none;
+  display: inline-block;
+}
+.btn-cta-secondary:hover { border-color: var(--amber); background: rgba(245,158,11,0.06); }
+
+/* Stats strip */
+.stats-strip {
+  display: flex; gap: 3rem;
+  margin-top: 4rem;
+  padding-top: 3rem;
+  border-top: 1px solid var(--border);
+  position: relative; z-index: 1;
+  animation: fadeUp 0.7s ease 0.4s both;
+  flex-wrap: wrap; justify-content: center;
+}
+
+.stat { text-align: center; }
+.stat-num {
+  font-family: 'Playfair Display', serif;
+  font-size: 2rem; font-weight: 900;
+  color: var(--amber);
+}
+.stat-label { font-size: 0.78rem; color: var(--slate); text-transform: uppercase; letter-spacing: 0.08em; margin-top: 0.2rem; }
+
+@keyframes fadeUp {
+  from { opacity: 0; transform: translateY(20px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* ── Features ──────────────────────────────── */
+.section {
+  padding: 6rem 2rem;
+  position: relative; z-index: 1;
+  max-width: 1100px; margin: 0 auto;
+}
+
+.section-label {
+  font-size: 0.75rem; font-weight: 600; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--amber);
+  margin-bottom: 0.75rem;
+}
+
+.section-title {
+  font-family: 'Playfair Display', serif;
+  font-size: clamp(1.8rem, 4vw, 2.8rem);
+  font-weight: 700; line-height: 1.15;
+  letter-spacing: -0.02em;
+  max-width: 540px;
+  margin-bottom: 3rem;
+}
+
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 1.5rem;
+}
+
+.feature-card {
+  background: var(--mist);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2rem;
+  position: relative; overflow: hidden;
+  transition: transform 0.25s, border-color 0.25s;
+}
+
+.feature-card::before {
+  content: '';
+  position: absolute; top: 0; left: 0; right: 0;
+  height: 2px;
+  background: linear-gradient(90deg, var(--amber), transparent);
+  opacity: 0;
+  transition: opacity 0.25s;
+}
+
+.feature-card:hover { transform: translateY(-4px); border-color: rgba(245,158,11,0.4); }
+.feature-card:hover::before { opacity: 1; }
+
+.feature-icon {
+  width: 48px; height: 48px; border-radius: 12px;
+  background: rgba(245,158,11,0.1);
+  display: flex; align-items: center; justify-content: center;
+  font-size: 1.4rem; margin-bottom: 1.25rem;
+  border: 1px solid rgba(245,158,11,0.2);
+}
+
+.feature-card h3 {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.15rem; font-weight: 700;
+  margin-bottom: 0.5rem;
+}
+
+.feature-card p { color: var(--slate); font-size: 0.9rem; line-height: 1.6; }
+
+/* ── Divider ───────────────────────────────── */
+.section-divider {
+  width: 100%; height: 1px;
+  background: linear-gradient(90deg, transparent, var(--border), transparent);
+  margin: 0 auto;
+  max-width: 1100px;
+}
+
+/* ── App Section ───────────────────────────── */
+#app { padding: 4rem 2rem 6rem; }
+
+.app-wrapper {
+  max-width: 1140px; margin: 0 auto;
+}
+
+.app-header {
+  text-align: center; margin-bottom: 3rem;
+}
+
+/* Tab bar */
+.tabs {
+  display: flex; gap: 0.5rem;
+  background: var(--mist);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 0.35rem;
+  width: fit-content; margin: 0 auto 2rem;
+}
+
+.tab {
+  background: transparent; border: none;
+  color: var(--slate);
+  padding: 0.6rem 1.5rem;
+  border-radius: 9px;
+  font-family: 'DM Sans', sans-serif;
+  font-size: 0.88rem; font-weight: 600;
+  cursor: pointer; transition: all 0.2s;
+  display: flex; align-items: center; gap: 0.45rem;
+}
+
+.tab.active {
+  background: var(--amber);
+  color: var(--ink);
+  box-shadow: 0 2px 10px rgba(245,158,11,0.35);
+}
+.tab:not(.active):hover { color: var(--white); background: rgba(255,255,255,0.05); }
+
+/* Two column layout */
+.app-layout {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+  align-items: start;
+}
+
+/* Cards */
+.card {
+  background: var(--mist);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 2rem;
+  position: relative;
+}
+
+.card-title {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.2rem; font-weight: 700;
+  color: var(--white);
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 0.5rem;
+}
+
+.card-title .icon { font-size: 1rem; }
+
+/* Form fields */
+.field { margin-bottom: 1.1rem; }
+
+.field label {
+  display: block;
+  font-size: 0.72rem; font-weight: 600;
+  letter-spacing: 0.09em; text-transform: uppercase;
+  color: var(--slate);
+  margin-bottom: 0.4rem;
+}
+
+.field input, .field textarea {
+  width: 100%;
+  background: rgba(10,14,26,0.5);
+  border: 1px solid rgba(148,163,184,0.2);
+  border-radius: 9px;
+  padding: 0.65rem 0.9rem;
+  font-family: 'DM Mono', monospace;
+  font-size: 0.85rem; color: var(--white);
+  transition: border-color 0.2s, box-shadow 0.2s;
+  appearance: none;
+}
+.field input:focus, .field textarea:focus {
+  outline: none;
+  border-color: var(--amber);
+  box-shadow: 0 0 0 3px rgba(245,158,11,0.12);
+}
+.field input::placeholder { color: #475569; }
+
+.field-hint { font-size: 0.72rem; color: #475569; margin-top: 0.3rem; }
+
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem; }
+
+/* Buttons */
+.btn {
+  font-family: 'DM Sans', sans-serif; font-weight: 600;
+  border: none; border-radius: 9px;
+  cursor: pointer; transition: all 0.2s;
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  position: relative;
+}
+.btn:active { transform: scale(0.97); }
+.btn:disabled { opacity: 0.5; pointer-events: none; }
+
+.btn-primary {
+  background: var(--amber); color: var(--ink);
+  padding: 0.7rem 1.4rem; font-size: 0.9rem;
+  width: 100%;
+  justify-content: center; margin-top: 0.5rem;
+}
+.btn-primary:hover { background: var(--amber2); box-shadow: 0 4px 16px rgba(245,158,11,0.3); }
+
+.btn-danger {
+  background: transparent; color: var(--red);
+  border: 1px solid rgba(239,68,68,0.35);
+  padding: 0.7rem 1.4rem; font-size: 0.9rem;
+  width: 100%; justify-content: center; margin-top: 0.5rem;
+  transition: all 0.2s;
+}
+.btn-danger:hover { background: rgba(239,68,68,0.1); border-color: var(--red); }
+.btn-danger.confirming { background: var(--red); color: #fff; border-color: var(--red); animation: pulse 0.3s; }
+
+@keyframes pulse { 0%,100%{transform:scale(1)} 50%{transform:scale(1.02)} }
+
+.btn-ghost-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-top: 0.5rem; }
+
+.btn-ghost {
+  background: rgba(10,14,26,0.5);
+  border: 1px solid rgba(148,163,184,0.15);
+  color: var(--slate); padding: 0.65rem; font-size: 0.82rem;
+  width: 100%; justify-content: center;
+}
+.btn-ghost:hover { border-color: var(--amber); color: var(--amber); background: rgba(245,158,11,0.06); }
+
+/* Loading spinner */
+.btn-loading { color: transparent !important; pointer-events: none; }
+.btn-loading::after {
+  content: ''; position: absolute;
+  width: 15px; height: 15px; top: 50%; left: 50%;
+  margin: -7.5px 0 0 -7.5px;
+  border: 2px solid rgba(255,255,255,0.25);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: spin 0.6s linear infinite;
+}
+.btn-primary.btn-loading::after { border-top-color: var(--ink); }
+.btn-ghost.btn-loading::after { border-top-color: #fff; }
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* Output panel */
+.output-panel {
+  background: rgba(10,14,26,0.8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 1.5rem;
+  grid-column: 1 / -1;
+}
+
+.output-header {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-bottom: 1rem;
+}
+
+.output-title {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.75rem; color: var(--slate);
+  text-transform: uppercase; letter-spacing: 0.1em;
+}
+
+.status-badge {
+  font-size: 0.7rem; font-weight: 600;
+  padding: 0.2rem 0.6rem; border-radius: 50px;
+  font-family: 'DM Mono', monospace;
+}
+.status-idle   { background: rgba(148,163,184,0.1); color: var(--slate); }
+.status-ok     { background: rgba(52,211,153,0.12); color: #34d399; }
+.status-err    { background: rgba(239,68,68,0.12);  color: #f87171; }
+
+.output-pre {
+  font-family: 'DM Mono', monospace;
+  font-size: 0.82rem; color: #cbd5e1;
+  white-space: pre-wrap; word-break: break-all;
+  min-height: 80px; line-height: 1.7;
+}
+
+/* ── How it works ──────────────────────────── */
+.how-section { max-width: 1100px; margin: 0 auto; padding: 5rem 2rem; }
+
+.steps { display: flex; flex-direction: column; gap: 0; max-width: 680px; }
+
+.step {
+  display: flex; gap: 2rem; position: relative;
+  padding-bottom: 2.5rem;
+}
+.step:last-child { padding-bottom: 0; }
+
+.step-line {
+  display: flex; flex-direction: column; align-items: center; flex-shrink: 0;
+}
+
+.step-num {
+  width: 40px; height: 40px; border-radius: 50%;
+  background: var(--amber); color: var(--ink);
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'Playfair Display', serif;
+  font-size: 1rem; font-weight: 900;
+  flex-shrink: 0; position: relative; z-index: 1;
+}
+
+.step-connector {
+  flex: 1; width: 1px;
+  background: linear-gradient(var(--border), transparent);
+  margin-top: 4px;
+}
+
+.step-content { padding-top: 0.5rem; }
+.step-content h3 { font-family: 'Playfair Display', serif; font-size: 1.1rem; font-weight: 700; margin-bottom: 0.35rem; }
+.step-content p { color: var(--slate); font-size: 0.9rem; }
+
+/* ── Footer ────────────────────────────────── */
+footer {
+  border-top: 1px solid var(--border);
+  padding: 2.5rem 2rem;
+  text-align: center;
+  position: relative; z-index: 1;
+}
+
+.footer-logo {
+  font-family: 'Playfair Display', serif;
+  font-size: 1.2rem; font-weight: 900;
+  color: var(--white); margin-bottom: 0.5rem;
+}
+.footer-logo .dot { color: var(--amber); }
+
+footer p { color: var(--slate); font-size: 0.82rem; }
+footer a { color: var(--amber); text-decoration: none; }
+footer a:hover { text-decoration: underline; }
+
+/* ── Toast ─────────────────────────────────── */
+.toast {
+  position: fixed; bottom: 2rem; right: 2rem;
+  background: var(--mist); border: 1px solid var(--border);
+  border-radius: 10px; padding: 0.8rem 1.25rem;
+  font-size: 0.85rem; color: var(--white);
+  display: flex; align-items: center; gap: 0.5rem;
+  transform: translateY(80px); opacity: 0;
+  transition: all 0.35s cubic-bezier(0.34,1.56,0.64,1);
+  z-index: 9999; pointer-events: none;
+  max-width: 320px;
+}
+.toast.show { transform: translateY(0); opacity: 1; }
+.toast.ok { border-color: rgba(52,211,153,0.4); }
+.toast.err { border-color: rgba(239,68,68,0.4); }
+
+/* ── Responsive ────────────────────────────── */
+@media (max-width: 768px) {
+  nav { padding: 1rem 1.25rem; }
+  .nav-logo { font-size: 1.1rem; }
+  .app-layout { grid-template-columns: 1fr; }
+  .section { padding: 4rem 1.25rem; }
+  #app { padding: 2rem 1.25rem 4rem; }
+  .stats-strip { gap: 2rem; }
+  .btn-ghost-row { grid-template-columns: 1fr 1fr; }
+  .tabs { flex-wrap: wrap; justify-content: center; }
+  footer { padding: 2rem 1.25rem; }
+}
+
+/* Scroll reveal */
+.reveal { opacity: 0; transform: translateY(28px); transition: opacity 0.6s ease, transform 0.6s ease; }
+.reveal.visible { opacity: 1; transform: translateY(0); }
+</style>
+</head>
+<body>
+
+<!-- ── Nav ── -->
+<nav id="topNav">
+  <a class="nav-logo" href="#"><span>Vote</span><span class="dot">Chain</span></a>
+  <div style="display:flex;align-items:center;gap:1rem">
+    <div class="wallet-pill">
+      <span class="w-dot" id="wDot"></span>
+      <span id="walletLabel">Not connected</span>
+    </div>
+    <button class="btn-connect" id="connectBtn" onclick="onConnect()">Connect Freighter</button>
+  </div>
+</nav>
+
+<!-- ── Hero ── -->
+<section class="hero" id="hero">
+  <div class="orb orb-1"></div>
+  <div class="orb orb-2"></div>
+  <div class="orb orb-3"></div>
+
+  <span class="hero-tag">
+    <span class="blink">●</span>&nbsp;Live on Stellar Testnet
+  </span>
+
+  <h1 class="hero-title">
+    Democracy,<br />
+    <span class="accent">On-Chain</span>
+    <span class="line2">Transparent &amp; Tamper-Proof</span>
+  </h1>
+
+  <p class="hero-sub">
+    Create polls, cast cryptographically-signed votes, and view immutable results — all secured by the Stellar blockchain.
+  </p>
+
+  <div class="hero-cta">
+    <a href="#app" class="btn-cta-primary">Launch App →</a>
+    <a href="#how" class="btn-cta-secondary">How it works</a>
+  </div>
+
+  <div class="stats-strip">
+    <div class="stat"><div class="stat-num">100%</div><div class="stat-label">On-Chain</div></div>
+    <div class="stat"><div class="stat-num">~5s</div><div class="stat-label">Finality</div></div>
+    <div class="stat"><div class="stat-num">∞</div><div class="stat-label">Polls Possible</div></div>
+    <div class="stat"><div class="stat-num">0</div><div class="stat-label">Tampering</div></div>
+  </div>
+</section>
+
+<!-- ── Features ── -->
+<section class="section reveal">
+  <div class="section-label">Why VoteChain</div>
+  <h2 class="section-title">Built for radical transparency</h2>
+
+  <div class="features-grid">
+    <div class="feature-card reveal">
+      <div class="feature-icon">🔐</div>
+      <h3>Cryptographic Auth</h3>
+      <p>Every vote is signed by your Freighter wallet. No impersonation. No proxies. Just pure cryptographic proof of identity.</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">⛓️</div>
+      <h3>Immutable Ledger</h3>
+      <p>Results live in a Soroban smart contract on Stellar. Once recorded, votes cannot be altered, deleted, or censored.</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">🗳️</div>
+      <h3>One Vote, Always</h3>
+      <p>The contract enforces a strict one-address-one-vote rule. No ballot stuffing, no double voting — ever.</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">⚡</div>
+      <h3>Near-Instant Results</h3>
+      <p>Stellar settles in ~5 seconds. Watch the tally update in real time as votes come in from around the world.</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">🔓</div>
+      <h3>Open Verification</h3>
+      <p>Anyone can query results directly from the blockchain. No trust required — verify independently, any time.</p>
+    </div>
+    <div class="feature-card reveal">
+      <div class="feature-icon">🏗️</div>
+      <h3>Creator Controls</h3>
+      <p>Poll creators can set deadlines and close polls at will. Full lifecycle management with permission checks.</p>
+    </div>
+  </div>
+</section>
+
+<div class="section-divider"></div>
+
+<!-- ── How it works ── -->
+<section class="how-section" id="how">
+  <div class="section-label">Process</div>
+  <h2 class="section-title reveal">Three steps to a verifiable vote</h2>
+
+  <div class="steps reveal">
+    <div class="step">
+      <div class="step-line">
+        <div class="step-num">1</div>
+        <div class="step-connector"></div>
+      </div>
+      <div class="step-content">
+        <h3>Connect Your Wallet</h3>
+        <p>Install Freighter and connect your Stellar account. Your public key becomes your permanent, unforgeable voter ID.</p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-line">
+        <div class="step-num">2</div>
+        <div class="step-connector"></div>
+      </div>
+      <div class="step-content">
+        <h3>Create or Find a Poll</h3>
+        <p>Deploy a new poll contract with your question and options, or look up an existing poll by its unique Symbol ID.</p>
+      </div>
+    </div>
+    <div class="step">
+      <div class="step-line">
+        <div class="step-num">3</div>
+        <div class="step-connector"></div>
+      </div>
+      <div class="step-content">
+        <h3>Vote &amp; Verify</h3>
+        <p>Sign your vote with Freighter. Your ballot is recorded on-chain in seconds. Query results anytime — no login required.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="section-divider"></div>
+
+<!-- ── App ── -->
+<section id="app">
+  <div class="app-wrapper">
+    <div class="app-header reveal">
+      <div class="section-label" style="text-align:center">Launch App</div>
+      <h2 class="section-title reveal" style="text-align:center;max-width:100%;margin-bottom:2rem">Your on-chain polling terminal</h2>
+
+      <div class="tabs" id="tabBar">
+        <button class="tab active" onclick="switchTab('create')" id="tab-create">📋 Create Poll</button>
+        <button class="tab" onclick="switchTab('vote')" id="tab-vote">✅ Cast Vote</button>
+        <button class="tab" onclick="switchTab('results')" id="tab-results">📊 Results</button>
+      </div>
+    </div>
+
+    <div class="app-layout">
+
+      <!-- CREATE PANEL -->
+      <div class="card" id="panel-create">
+        <div class="card-title"><span class="icon">📋</span> Create a New Poll</div>
+
+        <div class="field">
+          <label>Poll ID (Symbol)</label>
+          <input id="f-id" type="text" value="poll1" placeholder="e.g. poll1" />
+          <div class="field-hint">Unique identifier — letters, numbers, underscores only</div>
+        </div>
+
+        <div class="field">
+          <label>Creator Address</label>
+          <input id="f-creator" type="text" placeholder="G… (auto-filled on connect)" />
+          <div class="field-hint">Auto-filled when your wallet is connected</div>
+        </div>
+
+        <div class="field">
+          <label>Question</label>
+          <input id="f-question" type="text" value="What is your favorite option?" />
+          <div class="field-hint">The question voters will answer</div>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label>Options Count</label>
+            <input id="f-options" type="number" value="3" min="2" />
+            <div class="field-hint">Min 2</div>
+          </div>
+          <div class="field">
+            <label>End Time (Unix)</label>
+            <input id="f-endtime" type="number" id="f-endtime" />
+            <div class="field-hint">Seconds since epoch</div>
+          </div>
+        </div>
+
+        <button class="btn btn-primary" id="btn-create" onclick="onCreatePoll()">Create Poll</button>
+        <button class="btn btn-danger" id="btn-close" onclick="onClosePoll()">Close Poll</button>
+      </div>
+
+      <!-- VOTE PANEL (hidden) -->
+      <div class="card" id="panel-vote" style="display:none">
+        <div class="card-title"><span class="icon">✅</span> Cast Your Vote</div>
+
+        <div class="field">
+          <label>Poll ID</label>
+          <input id="v-id" type="text" value="poll1" />
+          <div class="field-hint">ID of the poll you want to vote on</div>
+        </div>
+
+        <div class="field">
+          <label>Voter Address</label>
+          <input id="v-voter" type="text" placeholder="G… (auto-filled on connect)" />
+          <div class="field-hint">Your connected wallet address</div>
+        </div>
+
+        <div class="field">
+          <label>Option Index (0-based)</label>
+          <input id="v-option" type="number" value="0" min="0" />
+          <div class="field-hint">0 = first option, 1 = second, etc.</div>
+        </div>
+
+        <button class="btn btn-primary" id="btn-vote" onclick="onCastVote()">Cast Vote</button>
+      </div>
+
+      <!-- RESULTS PANEL (hidden) -->
+      <div class="card" id="panel-results" style="display:none">
+        <div class="card-title"><span class="icon">📊</span> Query &amp; Results</div>
+
+        <div class="field">
+          <label>Poll ID</label>
+          <input id="r-id" type="text" value="poll1" />
+          <div class="field-hint">Enter a poll ID to query</div>
+        </div>
+
+        <div class="field">
+          <label>Voter Address (for Has Voted?)</label>
+          <input id="r-voter" type="text" placeholder="G… (auto-filled on connect)" />
+        </div>
+
+        <div class="btn-ghost-row">
+          <button class="btn btn-ghost" id="btn-results" onclick="onGetResults()">Get Results</button>
+          <button class="btn btn-ghost" id="btn-hasvoted" onclick="onHasVoted()">Has Voted?</button>
+          <button class="btn btn-ghost" id="btn-getpoll" onclick="onGetPoll()">Get Poll</button>
+          <button class="btn btn-ghost" id="btn-listpolls" onclick="onListPolls()">List Polls</button>
+        </div>
+      </div>
+
+      <!-- OUTPUT PANEL -->
+      <div class="output-panel">
+        <div class="output-header">
+          <span class="output-title">⬇ Terminal Output</span>
+          <span class="status-badge status-idle" id="statusBadge">IDLE</span>
+        </div>
+        <pre class="output-pre" id="outputPre">Connect your wallet and run an action to see results here.</pre>
+      </div>
+
+    </div>
+  </div>
+</section>
+
+<!-- ── Footer ── -->
+<footer>
+  <div class="footer-logo">Vote<span class="dot">Chain</span></div>
+  <p>Powered by <a href="https://stellar.org" target="_blank">Stellar</a> &amp; Soroban smart contracts. Demo app — Testnet only.</p>
+</footer>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+/* ── helpers ── */
+const nowTs = () => Math.floor(Date.now() / 1000);
+const $ = (id) => document.getElementById(id);
+const toOutput = (v) => typeof v === 'string' ? v : JSON.stringify(v, null, 2);
+
+// set default end time
+$('f-endtime').value = String(nowTs() + 86400);
+
+let walletAddr = null;
+let isBusy = false;
+let confirmingClose = false;
+let closeTimer = null;
+
+/* ── tabs ── */
+function switchTab(t) {
+  ['create','vote','results'].forEach(tab => {
+    $(`panel-${tab}`).style.display = tab === t ? 'block' : 'none';
+    $(`tab-${tab}`).classList.toggle('active', tab === t);
+  });
+}
+
+/* ── wallet ── */
+async function onConnect() {
+  setBusy(true, 'connect');
+  try {
+    const { checkConnection } = await getLib();
+    const user = await checkConnection();
+    if (user) {
+      walletAddr = user.publicKey;
+      $('wDot').classList.add('on');
+      $('walletLabel').textContent = walletAddr.slice(0,6)+'…'+walletAddr.slice(-4);
+      $('f-creator').value = walletAddr;
+      $('v-voter').value   = walletAddr;
+      $('r-voter').value   = walletAddr;
+      showToast('ok','✅ Wallet connected');
+      setOutput('Connected: ' + walletAddr, 'ok');
+    } else {
+      walletAddr = null;
+      $('wDot').classList.remove('on');
+      $('walletLabel').textContent = 'Not connected';
+      showToast('err','❌ Could not connect');
+      setOutput('Wallet not found. Install Freighter.', 'err');
+    }
+  } catch(e) {
+    setOutput(e?.message || String(e), 'err');
+    showToast('err','Error: '+e?.message);
+  } finally { setBusy(false, 'connect'); }
+}
+
+/* ── actions ── */
+async function onCreatePoll() {
+  await run('btn-create', async () => {
+    const { createPoll } = await getLib();
+    return createPoll({
+      id: $('f-id').value.trim(),
+      creator: $('f-creator').value.trim(),
+      question: $('f-question').value.trim(),
+      optionsCount: $('f-options').value.trim(),
+      endTime: $('f-endtime').value.trim(),
+    });
+  });
+}
+
+async function onClosePoll() {
+  if (!confirmingClose) {
+    confirmingClose = true;
+    $('btn-close').classList.add('confirming');
+    $('btn-close').textContent = 'Confirm Close?';
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      confirmingClose = false;
+      $('btn-close').classList.remove('confirming');
+      $('btn-close').textContent = 'Close Poll';
+    }, 3000);
+    return;
+  }
+  clearTimeout(closeTimer);
+  confirmingClose = false;
+  $('btn-close').classList.remove('confirming');
+  $('btn-close').textContent = 'Close Poll';
+
+  await run('btn-close', async () => {
+    const { closePoll } = await getLib();
+    return closePoll({ pollId: $('f-id').value.trim(), creator: $('f-creator').value.trim() });
+  });
+}
+
+async function onCastVote() {
+  await run('btn-vote', async () => {
+    const { castVote } = await getLib();
+    return castVote({ pollId: $('v-id').value.trim(), voter: $('v-voter').value.trim(), optionIndex: $('v-option').value.trim() });
+  });
+}
+
+async function onGetResults() {
+  await run('btn-results', async () => {
+    const { getResults } = await getLib();
+    return getResults($('r-id').value.trim());
+  });
+}
+async function onHasVoted() {
+  await run('btn-hasvoted', async () => {
+    const { hasVoted } = await getLib();
+    const v = await hasVoted($('r-id').value.trim(), $('r-voter').value.trim());
+    return { hasVoted: v };
+  });
+}
+async function onGetPoll() {
+  await run('btn-getpoll', async () => {
+    const { getPoll } = await getLib();
+    return getPoll($('r-id').value.trim());
+  });
+}
+async function onListPolls() {
+  await run('btn-listpolls', async () => {
+    const { listPolls } = await getLib();
+    return listPolls();
+  });
+}
+
+/* ── utils ── */
+async function run(btnId, fn) {
+  if (isBusy) return;
+  isBusy = true;
+  const btn = $(btnId);
+  if (btn) btn.classList.add('btn-loading');
+  setOutput('Running…', 'idle');
+  try {
+    const result = await fn();
+    setOutput(toOutput(result ?? 'No data returned'), 'ok');
+    showToast('ok', '✅ Success');
+  } catch(e) {
+    setOutput(e?.message || String(e), 'err');
+    showToast('err', '❌ ' + (e?.message || 'Error'));
+  } finally {
+    isBusy = false;
+    if (btn) btn.classList.remove('btn-loading');
+  }
+}
+
+function setBusy(b, btnId) {
+  isBusy = b;
+  const btn = $(btnId === 'connect' ? 'connectBtn' : btnId);
+  if (btn) btn.classList.toggle('btn-loading', b);
+}
+
+function setOutput(text, status) {
+  $('outputPre').textContent = text;
+  const badge = $('statusBadge');
+  badge.className = 'status-badge';
+  if (status === 'ok')   { badge.classList.add('status-ok');  badge.textContent = 'SUCCESS'; }
+  else if (status === 'err') { badge.classList.add('status-err'); badge.textContent = 'ERROR'; }
+  else                   { badge.classList.add('status-idle'); badge.textContent = 'IDLE'; }
+}
+
+function showToast(type, msg) {
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = `toast ${type}`;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3500);
+}
+
+/* ── lib loader ── */
+async function getLib() {
+  // Attempt to import your lib module. If not available, throws a user-friendly message.
+  try {
+    return await import('./lib/stellar.js');
+  } catch {
+    throw new Error('stellar.js not found. Wire up your lib/stellar.js to this HTML file.');
+  }
+}
+
+/* ── Scroll reveal ── */
+const obs = new IntersectionObserver((entries) => {
+  entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); });
+}, { threshold: 0.1 });
+
+document.querySelectorAll('.reveal').forEach(el => obs.observe(el));
+</script>
+</body>
 </html>

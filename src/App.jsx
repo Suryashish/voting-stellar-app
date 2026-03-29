@@ -1,138 +1,39 @@
-import React, { useMemo, useState } from "react";
-import "./App.css";
-import { checkConnection, addProduct, updateStock, updatePrice, discontinueProduct, getProduct, listProducts, getLowStock, getTotalValue } from "../lib/stellar.js";
+import React, { useState, useRef } from "react";
+import { checkConnection, createPoll, castVote, closePoll, getResults, getPoll, listPolls, hasVoted } from "../lib/stellar.js";
 
+import "./App.css"
 
-const initialForm = () => ({
-    id: "prod1",
-    owner: "",
-    name: "Sample Product",
-    sku: "SKU-001",
-    quantity: "10",
-    unitPrice: "1000",
-    category: "general",
-    quantityChange: "5",
-    isAddition: true,
-    newPrice: "1500",
-    lowStockThreshold: "5",
-});
-
-const safeStringify = (value) => {
-    if (typeof value === "string") return value;
-    return JSON.stringify(value, (_key, current) => {
-        if (typeof current === "bigint") return current.toString();
-        return current;
-    }, 2);
-};
+const nowTs = () => Math.floor(Date.now() / 1000);
 
 const toOutput = (value) => {
-    if (value == null) return "No data found";
     if (typeof value === "string") return value;
-    return safeStringify(value);
+    return JSON.stringify(value, null, 2);
 };
 
-const truncateAddr = (addr) => addr ? addr.slice(0, 8) + "..." + addr.slice(-4) : "";
-
-const parseNumericField = (value, fieldName) => {
-    const parsed = Number(value);
-    if (!Number.isFinite(parsed) || parsed < 0) {
-        throw new Error(`${fieldName} must be a valid non-negative number`);
-    }
-    return parsed;
-};
-
-const stroopsToXlm = (value) => {
-    try {
-        const raw = typeof value === "bigint" ? value : BigInt(value || 0);
-        const sign = raw < 0n ? "-" : "";
-        const absolute = raw < 0n ? -raw : raw;
-        const whole = absolute / 10000000n;
-        const fraction = String(absolute % 10000000n).padStart(7, "0").replace(/0+$/, "");
-        return `${sign}${whole}${fraction ? `.${fraction}` : ""}`;
-    } catch {
-        return String(value);
-    }
-};
-
-const buildWriteSummary = (actionName, txResult) => {
-    const status = txResult?.status || "PENDING";
-    const hash = txResult?.hash || txResult?.id || "N/A";
-    return {
-        type: "write",
-        action: actionName,
-        status,
-        hash,
-        ledger: txResult?.ledger ?? "N/A",
-        result: txResult?.resultMetaXdr ? "Transaction confirmed" : "Submitted",
-    };
-};
-
-const toFriendlyResult = (actionName, result) => {
-    if (actionName === "getTotalValue") {
-        return {
-            totalValueStroops: typeof result === "bigint" ? result.toString() : String(result),
-            totalValueXLM: stroopsToXlm(result),
-        };
-    }
-
-    if (actionName === "listProducts" || actionName === "getLowStock") {
-        const ids = Array.isArray(result) ? result : [];
-        return {
-            count: ids.length,
-            ids,
-        };
-    }
-
-    if (actionName === "getProduct") {
-        if (!result) return "Product not found";
-        return result;
-    }
-
-    return result;
-};
-
-const actionLabels = {
-    connect: "Connect Wallet",
-    addProduct: "Add Product",
-    updateStock: "Update Stock",
-    updatePrice: "Update Price",
-    discontinue: "Discontinue Product",
-    getProduct: "Get Product",
-    listProducts: "List Products",
-    getLowStock: "Low Stock Query",
-    getTotalValue: "Total Value Query",
-};
+const truncateAddress = (addr) => addr && addr.length > 12 ? `${addr.slice(0, 6)}...${addr.slice(-6)}` : addr;
 
 export default function App() {
-    const [form, setForm] = useState(initialForm);
-    const [output, setOutput] = useState("Ready.");
+    const [form, setForm] = useState({
+        id: "poll1",
+        creator: "",
+        question: "What is your favorite option?",
+        optionsCount: "3",
+        endTime: String(nowTs() + 86400),
+        voter: "",
+        optionIndex: "0",
+    });
+    const [output, setOutput] = useState("");
+    const [status, setStatus] = useState("idle");
     const [walletState, setWalletState] = useState(null);
     const [isBusy, setIsBusy] = useState(false);
     const [loadingAction, setLoadingAction] = useState(null);
-    const [status, setStatus] = useState("idle");
-    const [activeTab, setActiveTab] = useState("add");
+    const [activeTab, setActiveTab] = useState("create");
     const [confirmAction, setConfirmAction] = useState(null);
-    const [notice, setNotice] = useState({ type: "info", message: "Connect Freighter to begin." });
-    const [history, setHistory] = useState([]);
-
-    const hasWallet = Boolean(walletState);
-
-    const dashboardStats = useMemo(() => {
-        return [
-            { label: "Wallet", value: hasWallet ? "Connected" : "Disconnected" },
-            { label: "Active Product", value: form.id || "-" },
-            { label: "Owner", value: form.owner ? truncateAddr(form.owner) : "-" },
-            { label: "Low Stock Alert", value: form.lowStockThreshold || "0" },
-        ];
-    }, [hasWallet, form.id, form.owner, form.lowStockThreshold]);
+    const confirmTimer = useRef(null);
 
     const setField = (event) => {
-        const { name, value, type, checked } = event.target;
-        setForm((prev) => ({ ...prev, [name]: type === "checkbox" ? checked : value }));
-    };
-
-    const pushHistory = (entry) => {
-        setHistory((prev) => [entry, ...prev].slice(0, 7));
+        const { name, value } = event.target;
+        setForm((prev) => ({ ...prev, [name]: value }));
     };
 
     const runAction = async (actionName, action) => {
@@ -140,38 +41,15 @@ export default function App() {
         setLoadingAction(actionName);
         setStatus("idle");
         try {
-            const rawResult = await action();
-            const friendlyResult = toFriendlyResult(actionName, rawResult);
-            setOutput(toOutput(friendlyResult));
+            const result = await action();
+            setOutput(toOutput(result ?? "No data found"));
             setStatus("success");
-            setNotice({ type: "success", message: `${actionLabels[actionName] || actionName} completed successfully.` });
-            pushHistory({
-                action: actionLabels[actionName] || actionName,
-                state: "success",
-                time: new Date().toLocaleTimeString(),
-            });
         } catch (error) {
             setOutput(error?.message || String(error));
             setStatus("error");
-            setNotice({ type: "error", message: error?.message || "Action failed" });
-            pushHistory({
-                action: actionLabels[actionName] || actionName,
-                state: "error",
-                time: new Date().toLocaleTimeString(),
-            });
         } finally {
             setIsBusy(false);
             setLoadingAction(null);
-        }
-    };
-
-    const handleDestructive = (actionName, fn) => {
-        if (confirmAction === actionName) {
-            setConfirmAction(null);
-            fn();
-        } else {
-            setConfirmAction(actionName);
-            setTimeout(() => setConfirmAction(null), 3000);
         }
     };
 
@@ -179,303 +57,266 @@ export default function App() {
         const user = await checkConnection();
         if (user) {
             setWalletState(user.publicKey);
-            setForm((prev) => ({ ...prev, owner: user.publicKey }));
-            setNotice({ type: "success", message: "Wallet connected. Owner has been auto-filled." });
-        } else {
-            setWalletState(null);
-            setNotice({ type: "error", message: "Wallet not connected. Open Freighter and try again." });
+            setForm((prev) => ({ ...prev, creator: user.publicKey, voter: user.publicKey }));
+            return `Connected: ${user.publicKey}`;
         }
-        return user ? `Connected: ${user.publicKey}` : "Wallet: not connected";
+        setWalletState(null);
+        return "Wallet: not connected";
     });
 
-    const validateCommon = () => {
-        if (!form.id.trim()) throw new Error("Product ID is required");
-        if (!form.owner.trim()) throw new Error("Owner address is required");
-        if (!form.owner.trim().startsWith("G")) {
-            throw new Error("Owner address should start with G");
+    const onCreatePoll = () => runAction("createPoll", async () => createPoll({
+        id: form.id.trim(),
+        creator: form.creator.trim(),
+        question: form.question.trim(),
+        optionsCount: form.optionsCount.trim(),
+        endTime: form.endTime.trim(),
+    }));
+
+    const onCastVote = () => runAction("castVote", async () => castVote({
+        pollId: form.id.trim(),
+        voter: form.voter.trim(),
+        optionIndex: form.optionIndex.trim(),
+    }));
+
+    const handleClosePoll = () => {
+        if (confirmAction === "closePoll") {
+            clearTimeout(confirmTimer.current);
+            setConfirmAction(null);
+            runAction("closePoll", async () => closePoll({
+                pollId: form.id.trim(),
+                creator: form.creator.trim(),
+            }));
+        } else {
+            setConfirmAction("closePoll");
+            confirmTimer.current = setTimeout(() => setConfirmAction(null), 3000);
         }
     };
 
-    const onAddProduct = () => runAction("addProduct", async () => {
-        validateCommon();
-        if (!form.name.trim()) throw new Error("Product name is required");
-        parseNumericField(form.quantity, "Quantity");
-        parseNumericField(form.unitPrice, "Unit price");
-
-        const result = await addProduct({
-            id: form.id.trim(),
-            owner: form.owner.trim(),
-            name: form.name.trim(),
-            sku: form.sku.trim(),
-            quantity: form.quantity.trim(),
-            unitPrice: form.unitPrice.trim(),
-            category: form.category.trim() || "general",
-        });
-
-        return buildWriteSummary("addProduct", result);
+    const onGetResults = () => runAction("getResults", async () => getResults(form.id.trim()));
+    const onGetPoll = () => runAction("getPoll", async () => getPoll(form.id.trim()));
+    const onListPolls = () => runAction("listPolls", async () => listPolls());
+    const onHasVoted = () => runAction("hasVoted", async () => {
+        const voted = await hasVoted(form.id.trim(), form.voter.trim());
+        return { hasVoted: voted };
     });
 
-    const onUpdateStock = () => runAction("updateStock", async () => {
-        validateCommon();
-        const qty = parseNumericField(form.quantityChange, "Quantity change");
-        if (qty <= 0) throw new Error("Quantity change must be greater than zero");
-
-        const result = await updateStock({
-            id: form.id.trim(),
-            owner: form.owner.trim(),
-            quantityChange: form.quantityChange.trim(),
-            isAddition: form.isAddition,
-        });
-
-        return buildWriteSummary("updateStock", result);
-    });
-
-    const onUpdatePrice = () => runAction("updatePrice", async () => {
-        validateCommon();
-        parseNumericField(form.newPrice, "New price");
-
-        const result = await updatePrice({
-            id: form.id.trim(),
-            owner: form.owner.trim(),
-            newPrice: form.newPrice.trim(),
-        });
-
-        return buildWriteSummary("updatePrice", result);
-    });
-
-    const onDiscontinue = () => runAction("discontinue", async () => {
-        validateCommon();
-        const result = await discontinueProduct({
-            id: form.id.trim(),
-            owner: form.owner.trim(),
-        });
-
-        return buildWriteSummary("discontinue", result);
-    });
-
-    const onGetProduct = () => runAction("getProduct", async () => getProduct(form.id.trim()));
-    const onListProducts = () => runAction("listProducts", async () => listProducts());
-    const onGetLowStock = () => runAction("getLowStock", async () => {
-        parseNumericField(form.lowStockThreshold, "Low stock threshold");
-        return getLowStock(form.lowStockThreshold.trim());
-    });
-    const onGetTotalValue = () => runAction("getTotalValue", async () => getTotalValue());
-
-    const btnClass = (actionName, base) =>
-        `${base}${loadingAction === actionName ? " btn-loading" : ""}`;
-
-    const tabs = [
-        { key: "add", label: "Add Product" },
-        { key: "stock", label: "Stock & Price" },
-        { key: "queries", label: "Queries" },
-    ];
+    const statusClass = status === "success" ? "output-success" : status === "error" ? "output-error" : "output-idle";
 
     return (
         <main className="app">
-            <header className="top-shell">
-                <section className="hero">
-                    <p className="kicker">Soroban Inventory Console</p>
-                    <h1>Smart Contract Operations</h1>
-                    <p className="subtitle">
-                        Production-style interface for your contract: create products, update stock and price,
-                        track low inventory, and monitor total value.
-                    </p>
-                </section>
-
-                <div className="wallet-panel">
-                    <div className="wallet-head">
-                        <span className={`status-dot ${walletState ? "connected" : "disconnected"}`}></span>
-                        <p className="wallet-title">Wallet</p>
-                    </div>
-                    <p className="wallet-line">
-                        {walletState ? `Connected: ${truncateAddr(walletState)}` : "Not connected"}
-                    </p>
-                    <button type="button" className={btnClass("connect", "btn btn-connect")} onClick={onConnect} disabled={isBusy}>
-                        {walletState ? "Refresh Connection" : "Connect Freighter"}
-                    </button>
-                    {walletState && (
-                        <button
-                            type="button"
-                            className="btn btn-subtle"
-                            disabled={isBusy}
-                            onClick={() => setForm((prev) => ({ ...prev, owner: walletState }))}
-                        >
-                            Use Connected Address
-                        </button>
-                    )}
+            {/* Wallet Status Bar */}
+            <nav className="top-bar">
+                <div className="wallet-status">
+                    <span className={`status-dot ${walletState ? "connected" : "disconnected"}`} />
+                    <span className="wallet-info" id="walletState">
+                        {walletState ? truncateAddress(walletState) : "Not Connected"}
+                    </span>
+                    <span className={`wallet-badge ${walletState ? "badge-connected" : "badge-disconnected"}`}>
+                        {walletState ? "Connected" : "Not Connected"}
+                    </span>
                 </div>
-            </header>
+                <button
+                    type="button"
+                    className={`connect-btn ${loadingAction === "connect" ? "btn-loading" : ""}`}
+                    id="connectWallet"
+                    onClick={onConnect}
+                    disabled={isBusy}
+                >
+                    Connect Freighter
+                </button>
+            </nav>
 
-            <section className="stats-grid" aria-label="Dashboard summary">
-                {dashboardStats.map((stat) => (
-                    <article key={stat.label} className="stat-card">
-                        <p className="stat-label">{stat.label}</p>
-                        <p className="stat-value">{stat.value}</p>
-                    </article>
-                ))}
+            {/* Hero */}
+            <section className="hero">
+                <span className="hero-icon">{"\u{1F5F3}"}</span>
+                <h1>Voting &amp; Polling System</h1>
+                <p className="subtitle">Create polls, cast votes, and view results on-chain.</p>
             </section>
 
-            <section className={`notice notice-${notice.type}`}>
-                <p>{notice.message}</p>
-            </section>
+            {/* Tab Navigation */}
+            <div className="tab-bar">
+                <button
+                    type="button"
+                    className={`tab-btn ${activeTab === "create" ? "tab-active" : ""}`}
+                    onClick={() => setActiveTab("create")}
+                >
+                    Create Poll
+                </button>
+                <button
+                    type="button"
+                    className={`tab-btn ${activeTab === "vote" ? "tab-active" : ""}`}
+                    onClick={() => setActiveTab("vote")}
+                >
+                    Vote
+                </button>
+                <button
+                    type="button"
+                    className={`tab-btn ${activeTab === "results" ? "tab-active" : ""}`}
+                    onClick={() => setActiveTab("results")}
+                >
+                    Results
+                </button>
+            </div>
 
-            <div className="workspace-grid">
-                <section className="panel panel-main">
-                    <nav className="tab-nav" aria-label="Action groups">
-                        {tabs.map((t) => (
+            {/* Main Grid */}
+            <div className="main-grid">
+                {/* Create Poll Card */}
+                {activeTab === "create" && (
+                    <div className="card">
+                        <div className="card-header">
+                            <span className="card-icon">{"\u{1F4CB}"}</span>
+                            <h2>Create Poll</h2>
+                        </div>
+
+                        <div className="field">
+                            <label htmlFor="pollId">Poll ID (Symbol)</label>
+                            <input id="pollId" name="id" value={form.id} onChange={setField} />
+                            <span className="helper">Unique identifier for this poll (e.g., "poll1")</span>
+                        </div>
+
+                        <div className="field">
+                            <label htmlFor="creator">Creator Address</label>
+                            <input id="creator" name="creator" value={form.creator} onChange={setField} placeholder="G..." />
+                            <span className="helper">Auto-filled when wallet is connected</span>
+                        </div>
+
+                        <div className="field">
+                            <label htmlFor="question">Question</label>
+                            <input id="question" name="question" value={form.question} onChange={setField} />
+                            <span className="helper">The question voters will answer</span>
+                        </div>
+
+                        <div className="field-row">
+                            <div className="field">
+                                <label htmlFor="optionsCount">Options Count</label>
+                                <input id="optionsCount" name="optionsCount" value={form.optionsCount} onChange={setField} type="number" />
+                                <span className="helper">Number of voting options</span>
+                            </div>
+                            <div className="field">
+                                <label htmlFor="endTime">End Time (u64)</label>
+                                <input id="endTime" name="endTime" value={form.endTime} onChange={setField} type="number" />
+                                <span className="helper">Unix timestamp when poll closes</span>
+                            </div>
+                        </div>
+
+                        <div className="actions">
                             <button
-                                key={t.key}
                                 type="button"
-                                className={`tab-btn${activeTab === t.key ? " active" : ""}`}
-                                onClick={() => setActiveTab(t.key)}
+                                className={`btn-primary ${loadingAction === "createPoll" ? "btn-loading" : ""}`}
+                                onClick={onCreatePoll}
+                                disabled={isBusy}
                             >
-                                {t.label}
+                                Create Poll
                             </button>
-                        ))}
-                    </nav>
+                            <button
+                                type="button"
+                                className={`btn-red-outline ${loadingAction === "closePoll" ? "btn-loading" : ""} ${confirmAction === "closePoll" ? "btn-confirm" : ""}`}
+                                onClick={handleClosePoll}
+                                disabled={isBusy}
+                            >
+                                {confirmAction === "closePoll" ? "Confirm?" : "Close Poll"}
+                            </button>
+                        </div>
+                    </div>
+                )}
 
-                    {activeTab === "add" && (
-                        <section className="card">
-                            <div className="card-header">
-                                <h2>Add Product</h2>
-                                <p>Create a new product entry on-chain.</p>
-                            </div>
-                            <div className="form-grid cols-2">
-                                <div className="form-group">
-                                    <label htmlFor="entryId">Product ID</label>
-                                    <input id="entryId" name="id" value={form.id} onChange={setField} maxLength={32} />
-                                    <span className="helper">Contract key symbol, keep short and unique</span>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="owner">Owner Address</label>
-                                    <input id="owner" name="owner" value={form.owner} onChange={setField} placeholder="G..." />
-                                    <span className="helper">Stellar public key</span>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="name">Product Name</label>
-                                    <input id="name" name="name" value={form.name} onChange={setField} />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="sku">SKU</label>
-                                    <input id="sku" name="sku" value={form.sku} onChange={setField} />
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="quantity">Quantity</label>
-                                    <input id="quantity" name="quantity" value={form.quantity} onChange={setField} type="number" min="0" />
-                                    <span className="helper">u32 value</span>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="unitPrice">Unit Price (stroops)</label>
-                                    <input id="unitPrice" name="unitPrice" value={form.unitPrice} onChange={setField} type="number" min="0" />
-                                    <span className="helper">i128 value</span>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="category">Category Symbol</label>
-                                    <input id="category" name="category" value={form.category} onChange={setField} />
-                                </div>
-                            </div>
-                            <div className="actions">
-                                <button type="button" className={btnClass("addProduct", "btn btn-primary")} onClick={onAddProduct} disabled={isBusy}>Add Product</button>
-                                <button type="button" className={btnClass("getProduct", "btn btn-outline")} onClick={onGetProduct} disabled={isBusy}>Get Product</button>
-                                <button type="button" className={btnClass("listProducts", "btn btn-outline")} onClick={onListProducts} disabled={isBusy}>List Products</button>
-                            </div>
-                        </section>
-                    )}
+                {/* Cast Your Vote Card */}
+                {activeTab === "vote" && (
+                    <div className="card">
+                        <div className="card-header">
+                            <span className="card-icon">{"\u2705"}</span>
+                            <h2>Cast Your Vote</h2>
+                        </div>
 
-                    {activeTab === "stock" && (
-                        <section className="card stock-card">
-                            <div className="card-header">
-                                <h2>Stock & Price Control</h2>
-                                <p>Owner-signed updates for inventory and pricing.</p>
-                            </div>
-                            <div className="form-grid cols-3">
-                                <div className="form-group">
-                                    <label htmlFor="quantityChange">Quantity Change</label>
-                                    <input id="quantityChange" name="quantityChange" value={form.quantityChange} onChange={setField} type="number" min="0" />
-                                </div>
-                                <div className="checkbox-row">
-                                    <input type="checkbox" id="isAddition" name="isAddition" checked={form.isAddition} onChange={setField} />
-                                    <span>{form.isAddition ? "Addition mode" : "Removal mode"}</span>
-                                </div>
-                                <div className="form-group">
-                                    <label htmlFor="newPrice">New Price (stroops)</label>
-                                    <input id="newPrice" name="newPrice" value={form.newPrice} onChange={setField} type="number" min="0" />
-                                </div>
-                            </div>
-                            <div className="actions">
-                                <button type="button" className={btnClass("updateStock", "btn btn-primary")} onClick={onUpdateStock} disabled={isBusy}>Update Stock</button>
-                                <button type="button" className={btnClass("updatePrice", "btn btn-outline")} onClick={onUpdatePrice} disabled={isBusy}>Update Price</button>
-                                <button
-                                    type="button"
-                                    className={btnClass("discontinue", `btn btn-danger-outline${confirmAction === "discontinue" ? " btn-confirm-pulse" : ""}`)}
-                                    onClick={() => handleDestructive("discontinue", onDiscontinue)}
-                                    disabled={isBusy}
-                                >
-                                    {confirmAction === "discontinue" ? "Click Again To Confirm" : "Discontinue Product"}
-                                </button>
-                            </div>
-                        </section>
-                    )}
+                        <div className="field">
+                            <label htmlFor="pollIdVote">Poll ID</label>
+                            <input id="pollIdVote" name="id" value={form.id} onChange={setField} />
+                            <span className="helper">ID of the poll you want to vote on</span>
+                        </div>
 
-                    {activeTab === "queries" && (
-                        <section className="card">
-                            <div className="card-header">
-                                <h2>Read Queries</h2>
-                                <p>Inspect current state without writing on-chain.</p>
-                            </div>
-                            <div className="queries-grid">
-                                <div className="query-item">
-                                    <div className="form-group">
-                                        <label htmlFor="lowStockThreshold">Low Stock Threshold</label>
-                                        <input id="lowStockThreshold" name="lowStockThreshold" value={form.lowStockThreshold} onChange={setField} type="number" min="0" />
-                                    </div>
-                                    <button type="button" className={btnClass("getLowStock", "btn btn-outline")} onClick={onGetLowStock} disabled={isBusy}>Get Low Stock</button>
-                                </div>
-                                <div className="query-item">
-                                    <p className="helper helper-strong">Total inventory value includes only non-discontinued products.</p>
-                                    <button type="button" className={btnClass("getTotalValue", "btn btn-outline")} onClick={onGetTotalValue} disabled={isBusy}>Get Total Value</button>
-                                </div>
-                            </div>
-                        </section>
-                    )}
+                        <div className="field">
+                            <label htmlFor="voter">Voter Address</label>
+                            <input id="voter" name="voter" value={form.voter} onChange={setField} placeholder="G..." />
+                            <span className="helper">Auto-filled when wallet is connected</span>
+                        </div>
+
+                        <div className="field">
+                            <label htmlFor="optionIndex">Option Index (0-based)</label>
+                            <input id="optionIndex" name="optionIndex" value={form.optionIndex} onChange={setField} type="number" />
+                            <span className="helper">Choose which option to vote for (starts at 0)</span>
+                        </div>
+
+                        <div className="actions">
+                            <button
+                                type="button"
+                                className={`btn-ballot ${loadingAction === "castVote" ? "btn-loading" : ""}`}
+                                onClick={onCastVote}
+                                disabled={isBusy}
+                            >
+                                Cast Vote
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Results & Queries Card */}
+                {activeTab === "results" && (
+                    <div className="card">
+                        <div className="card-header">
+                            <span className="card-icon">{"\u{1F4CA}"}</span>
+                            <h2>Results &amp; Queries</h2>
+                        </div>
+
+                        <div className="field">
+                            <label htmlFor="pollIdQuery">Poll ID</label>
+                            <input id="pollIdQuery" name="id" value={form.id} onChange={setField} />
+                            <span className="helper">Enter the poll ID to query</span>
+                        </div>
+
+                        <div className="query-actions">
+                            <button
+                                type="button"
+                                className={`btn-ghost ${loadingAction === "getResults" ? "btn-loading" : ""}`}
+                                onClick={onGetResults}
+                                disabled={isBusy}
+                            >
+                                Get Results
+                            </button>
+                            <button
+                                type="button"
+                                className={`btn-ghost ${loadingAction === "hasVoted" ? "btn-loading" : ""}`}
+                                onClick={onHasVoted}
+                                disabled={isBusy}
+                            >
+                                Has Voted?
+                            </button>
+                            <button
+                                type="button"
+                                className={`btn-ghost ${loadingAction === "getPoll" ? "btn-loading" : ""}`}
+                                onClick={onGetPoll}
+                                disabled={isBusy}
+                            >
+                                Get Poll
+                            </button>
+                            <button
+                                type="button"
+                                className={`btn-ghost ${loadingAction === "listPolls" ? "btn-loading" : ""}`}
+                                onClick={onListPolls}
+                                disabled={isBusy}
+                            >
+                                List Polls
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* Vote Tally Output */}
+                <section className="output-section">
+                    <h2>{"\u{1F4E5}"} Vote Tally</h2>
+                    <pre id="output" className={statusClass}>
+                        {output || "Connect your wallet and perform an action to see results here."}
+                    </pre>
                 </section>
-
-                <aside className="panel panel-side">
-                    <section className="output-terminal">
-                        <div className="terminal-bar">
-                            <span className="terminal-dot red"></span>
-                            <span className="terminal-dot yellow"></span>
-                            <span className="terminal-dot green"></span>
-                            <span className="terminal-title">latest-result.json</span>
-                        </div>
-                        <div className={`terminal-body output-${status}`}>
-                            {output === "Ready." ? (
-                                <p className="empty-state">Run any action to see decoded results here.</p>
-                            ) : (
-                                <pre id="output">{output}</pre>
-                            )}
-                        </div>
-                    </section>
-
-                    <section className="activity-card">
-                        <div className="card-header card-header-compact">
-                            <h2>Recent Activity</h2>
-                        </div>
-                        {history.length === 0 ? (
-                            <p className="empty-state">No actions yet.</p>
-                        ) : (
-                            <ul className="history-list">
-                                {history.map((entry, index) => (
-                                    <li key={`${entry.action}-${entry.time}-${index}`} className="history-item">
-                                        <span className={`history-pill ${entry.state}`}>{entry.state}</span>
-                                        <span className="history-action">{entry.action}</span>
-                                        <span className="history-time">{entry.time}</span>
-                                    </li>
-                                ))}
-                            </ul>
-                        )}
-                    </section>
-                </aside>
             </div>
         </main>
     );
